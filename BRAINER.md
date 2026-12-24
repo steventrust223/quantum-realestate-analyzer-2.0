@@ -9,4 +9,10 @@ This repository is worked on by a Brainer team. This file is on `brainer/work`, 
 - **One pull request.** The team's work comes to `main` as a pull request from `brainer/work`. Only the owner merges it; the team never does. Once it's merged, `brainer/work` starts again from `main`.
 - **Your own changes stay yours.** The team brings in what changes on the default branch before it builds on it.
 
+## What this is
+
+**quantum realestate analyzer 2.0**
+
+Not written yet: the team fills this in as it learns the business from the founder and the code.
+
 Repository: steventrust223/quantum-realestate-analyzer-2.0
