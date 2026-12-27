@@ -483,7 +483,7 @@
       verdictCard.className = 'metric-card';
       if (deal['Verdict'] === 'HOT') verdictCard.classList.add('hot');
       else if (deal['Verdict'] === 'PASS') verdictCard.classList.add('danger');
-      else if (deal['Verdict'] === 'HOLD') verdictCard.classList.add('warning');
+      else if (deal['Verdict'] === 'HOLD' || String(deal['Verdict']).startsWith('NEEDS')) verdictCard.classList.add('warning');
 
       // Property details
       document.getElementById('prop-address').textContent = deal['Address'] || '--';

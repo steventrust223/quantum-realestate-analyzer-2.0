@@ -41,6 +41,14 @@ function runBuyerMatching() {
   const matchingHeaders = CONFIG.COLUMNS.BUYER_MATCHING;
   const matchResults = [];
 
+  // Dispo Status is typed in by the user, so carry it across re-runs
+  const dispoCol = matchingHeaders.indexOf('Dispo Status');
+  const dispoStatus = {};
+  if (matchingSheet.getLastRow() > 1) {
+    matchingSheet.getRange(2, 1, matchingSheet.getLastRow() - 1, matchingHeaders.length).getValues()
+      .forEach(row => { dispoStatus[row[0]] = row[dispoCol]; });
+  }
+
   for (let i = 1; i < masterData.length; i++) {
     const row = masterData[i];
     const dealId = row[masterColMap['Deal ID'] - 1];
@@ -70,7 +78,7 @@ function runBuyerMatching() {
       matches[2] ? matches[2].matchScore : '',
       suggestDispoAction(deal, matches),
       new Date(),
-      '' // Dispo Status
+      dispoStatus[dealId] || '' // Dispo Status
     ]);
   }
 

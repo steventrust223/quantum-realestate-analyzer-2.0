@@ -56,15 +56,53 @@ function generateOfferPack() {
     }
   }
 
+  // Keep the user's tracking (status, dates, counters, buyer) across re-runs
+  const finalRows = mergeOfferTracking_(offersSheet, offerHeaders, offerResults);
+
   // Write to Offers sheet
   if (offersSheet.getLastRow() > 1) {
     offersSheet.getRange(2, 1, offersSheet.getLastRow() - 1, offerHeaders.length).clearContent();
   }
-  if (offerResults.length > 0) {
-    offersSheet.getRange(2, 1, offerResults.length, offerHeaders.length).setValues(offerResults);
+  if (finalRows.length > 0) {
+    ensureGridSize_(offersSheet, finalRows.length + 1, offerHeaders.length);
+    offersSheet.getRange(2, 1, finalRows.length, offerHeaders.length).setValues(finalRows);
   }
 
   logEvent('OFFER', `Offer packs generated: ${offerResults.length} deals`);
+}
+
+/**
+ * Combines freshly generated offers with what is already on the Offers sheet:
+ * - drafts get new numbers but keep anything the user typed in tracking columns
+ * - offers already sent or past Draft are left exactly as they were
+ * - tracked offers whose deal is gone from the Master Database are kept at the end
+ * @private
+ */
+function mergeOfferTracking_(offersSheet, offerHeaders, newRows) {
+  if (offersSheet.getLastRow() <= 1) return newRows;
+
+  const col = name => offerHeaders.indexOf(name);
+  const trackingCols = ['Sent Date', 'Response', 'Counter Terms', 'Status', 'Notes',
+    'Contract Sent', 'Buyer Assigned'].map(col);
+  const isLocked = row => row[col('Sent Date')] !== '' ||
+    (row[col('Status')] !== '' && row[col('Status')] !== 'Draft');
+  const hasTracking = row => isLocked(row) ||
+    trackingCols.some(c => c !== col('Status') && row[c] !== '' && row[c] !== false);
+
+  const existing = {};
+  offersSheet.getRange(2, 1, offersSheet.getLastRow() - 1, offerHeaders.length).getValues()
+    .forEach(row => { if (row[0]) existing[row[0]] = row; });
+
+  const merged = newRows.map(row => {
+    const old = existing[row[0]];
+    if (!old) return row;
+    delete existing[row[0]];
+    if (isLocked(old)) return old;
+    trackingCols.forEach(c => { if (old[c] !== '') row[c] = old[c]; });
+    return row;
+  });
+
+  return merged.concat(Object.values(existing).filter(hasTracking));
 }
 
 /**
@@ -74,7 +112,7 @@ function generateOfferPack() {
  */
 function generateDealOfferPack(deal) {
   const askingPrice = parseFloat(deal['Asking Price']) || 0;
-  const arv = parseFloat(deal['ARV']) || askingPrice * 1.2;
+  const arv = parseFloat(deal['ARV']) || 0;
   const rehabMid = (parseFloat(deal['Est Rehab Low']) + parseFloat(deal['Est Rehab High'])) / 2 || 20000;
   const bestStrategy = deal['Best Strategy'] || 'Flip';
   const exitRiskTier = deal['Exit Risk Tier'] || 'MOD';
@@ -131,23 +169,44 @@ function generateDealOfferPack(deal) {
 // ============================================================
 
 /**
+ * Maximum price for a flip that still leaves the target profit, adjusted for exit risk
+ * @private
+ */
+function calculateFlipMAO_(arv, askingPrice, rehabMid, exitRiskTier) {
+  const config = getStrategyConfig_().FLIP;
+
+  // Without an asking price, estimate purchase-based costs from 70% of ARV
+  const purchaseBasis = askingPrice || arv * 0.7;
+  const holdingCost = purchaseBasis * config.holdingCostMonthly * 4;
+  const closingCosts = purchaseBasis * config.closingCosts;
+  const agentFees = arv * config.agentFees;
+  const targetProfit = arv * config.targetProfitMargin;
+
+  const riskMultiplier = getExitRiskTier(exitRiskTier === 'CRIT' ? 85 :
+    exitRiskTier === 'HIGH' ? 65 : exitRiskTier === 'MOD' ? 45 : 25).maoMultiplier;
+
+  return (arv - rehabMid - holdingCost - agentFees - closingCosts - targetProfit) * riskMultiplier;
+}
+
+/**
  * Generates cash offer
  */
 function generateCashOffer(deal, askingPrice, arv, rehabMid, exitRiskTier) {
-  const config = CONFIG.STRATEGIES.FLIP;
+  // A cash price cannot be justified without a resale value
+  if (!arv) {
+    return {
+      price: '',
+      type: 'Cash',
+      terms: 'Add an ARV to calculate a cash offer',
+      discount: '',
+      mao: '',
+      formatted: 'Needs ARV',
+      riskNotes: 'ARV missing',
+      viable: false
+    };
+  }
 
-  // Calculate MAO for flip
-  const holdingCost = askingPrice * config.holdingCostMonthly * 4;
-  const agentFees = arv * config.agentFees;
-  const closingCosts = askingPrice * config.closingCosts;
-  const targetProfit = arv * config.targetProfitMargin;
-
-  let mao = arv - rehabMid - holdingCost - agentFees - closingCosts - targetProfit;
-
-  // Adjust for exit risk
-  const riskMultiplier = getExitRiskTier(exitRiskTier === 'CRIT' ? 85 :
-    exitRiskTier === 'HIGH' ? 65 : exitRiskTier === 'MOD' ? 45 : 25).maoMultiplier;
-  mao = mao * riskMultiplier;
+  const mao = Math.max(0, calculateFlipMAO_(arv, askingPrice, rehabMid, exitRiskTier));
 
   // Round to nearest $1000
   const offerPrice = Math.round(mao / 1000) * 1000;
@@ -231,7 +290,7 @@ function generateWrapOffer(deal, askingPrice, arv) {
   const existingPayment = calculateMortgagePayment(estimatedMortgage, existingRate, 25);
 
   // Wrap at higher rate to end buyer
-  const wrapRate = existingRate + 0.02;
+  const wrapRate = existingRate + getWrapSpread_();
   const wrapPrice = askingPrice * 1.02; // Small markup
   const wrapDownPayment = wrapPrice * 0.05;
   const wrapLoanAmount = wrapPrice - wrapDownPayment;
@@ -268,7 +327,7 @@ function generateWrapOffer(deal, askingPrice, arv) {
  * Generates Seller Carry offer
  */
 function generateSellerCarryOffer(deal, askingPrice) {
-  const config = CONFIG.STRATEGIES.CREATIVE.sellerCarry;
+  const config = getStrategyConfig_().CREATIVE.sellerCarry;
 
   const downPayment = askingPrice * 0.10;
   const loanAmount = askingPrice - downPayment;
@@ -329,7 +388,7 @@ function calculateBalloonBalance(principal, annualRate, totalYears, balloonYears
  * Generates Lease Option offer
  */
 function generateLeaseOptionOffer(deal, askingPrice, arv) {
-  const config = CONFIG.STRATEGIES.CREATIVE.leaseOption;
+  const config = getStrategyConfig_().CREATIVE.leaseOption;
 
   const optionFee = askingPrice * config.optionFee;
   const monthlyRent = estimateMarketRent(deal) * 1.10; // Premium for option
@@ -341,11 +400,12 @@ function generateLeaseOptionOffer(deal, askingPrice, arv) {
   const totalRentCredit = rentCredit * termMonths;
 
   // Potential profit if exercised
-  const potentialProfit = arv - strikePrice;
+  const potentialProfit = arv ? arv - strikePrice : 0;
 
   // Risk notes
   const riskNotes = [];
-  if (potentialProfit < 20000) riskNotes.push('Limited upside at exercise');
+  if (!arv) riskNotes.push('Needs ARV to judge upside');
+  else if (potentialProfit < 20000) riskNotes.push('Limited upside at exercise');
   riskNotes.push('Tenant-buyer may not qualify to purchase');
 
   const viable = potentialProfit >= 15000;

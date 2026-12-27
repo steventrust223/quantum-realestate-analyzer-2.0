@@ -161,6 +161,8 @@ function syncToSMSiT() {
     return { synced: 0 };
   }
 
+  prepareCRMColumns_(ss, masterSheet);
+
   const headers = masterSheet.getRange(1, 1, 1, masterSheet.getLastColumn()).getValues()[0];
   const colMap = {};
   headers.forEach((h, i) => colMap[h] = i + 1);
@@ -168,30 +170,32 @@ function syncToSMSiT() {
   const data = masterSheet.getDataRange().getValues();
   let syncedCount = 0;
   let errorCount = 0;
+  let noContactCount = 0;
 
   for (let i = 1; i < data.length; i++) {
     const row = data[i];
     const dealId = row[colMap['Deal ID'] - 1];
     if (!dealId) continue;
 
-    // Check if already synced
-    const crmSynced = row[colMap['CRM Synced'] - 1];
-    if (crmSynced === 'Yes') continue;
+    // Check if already synced to this CRM
+    if (row[colMap['SMS-iT Synced'] - 1] === 'Yes') continue;
 
     // Only sync HOT and SOLID leads
     const verdict = row[colMap['Verdict'] - 1];
     if (verdict !== 'HOT' && verdict !== 'SOLID') continue;
+
+    // An SMS contact is useless without a way to reach the seller; retry once one is added
+    if (!row[colMap['Seller Phone'] - 1] && !row[colMap['Seller Email'] - 1]) {
+      noContactCount++;
+      continue;
+    }
 
     try {
       const leadData = buildSMSiTLeadPayload(row, headers, colMap);
       const result = sendToSMSiT(apiUrl, apiKey, leadData);
 
       if (result.success) {
-        // Update sync status
-        masterSheet.getRange(i + 1, colMap['CRM Synced']).setValue('Yes');
-        if (colMap['CRM Record ID']) {
-          masterSheet.getRange(i + 1, colMap['CRM Record ID']).setValue(result.recordId || '');
-        }
+        recordCRMSync_(masterSheet, i + 1, colMap, 'SMS-iT', result.recordId);
         syncedCount++;
         logSync('SMS-iT', 'CREATE', dealId, 'SUCCESS', result.recordId);
       } else {
@@ -207,19 +211,21 @@ function syncToSMSiT() {
     Utilities.sleep(200);
   }
 
-  logEvent('CRM', `SMS-iT sync completed: ${syncedCount} synced, ${errorCount} errors`);
-  return { synced: syncedCount, errors: errorCount };
+  logEvent('CRM', `SMS-iT sync completed: ${syncedCount} synced, ${errorCount} errors, ${noContactCount} skipped (no phone or email)`);
+  return { synced: syncedCount, errors: errorCount, skippedNoContact: noContactCount };
 }
 
 /**
  * Builds SMS-iT lead payload
  */
 function buildSMSiTLeadPayload(row, headers, colMap) {
+  const nameParts = String(row[colMap['Seller Name'] - 1] || '').trim().split(/\s+/);
+
   return {
-    firstName: extractFirstName(row[colMap['Address'] - 1]),
-    lastName: 'Property Owner',
-    phone: '', // Would need contact info
-    email: '',
+    firstName: nameParts[0] || 'Property',
+    lastName: nameParts[0] ? nameParts.slice(1).join(' ') : 'Owner',
+    phone: String(row[colMap['Seller Phone'] - 1] || ''),
+    email: String(row[colMap['Seller Email'] - 1] || ''),
     address: row[colMap['Address'] - 1] || '',
     city: row[colMap['City'] - 1] || '',
     state: row[colMap['State'] - 1] || '',
@@ -289,6 +295,8 @@ function syncToCompanyHub() {
     return { synced: 0 };
   }
 
+  prepareCRMColumns_(ss, masterSheet);
+
   const headers = masterSheet.getRange(1, 1, 1, masterSheet.getLastColumn()).getValues()[0];
   const colMap = {};
   headers.forEach((h, i) => colMap[h] = i + 1);
@@ -302,23 +310,19 @@ function syncToCompanyHub() {
     const dealId = row[colMap['Deal ID'] - 1];
     if (!dealId) continue;
 
-    // Check if already synced
-    const crmSynced = row[colMap['CRM Synced'] - 1];
-    if (crmSynced === 'Yes') continue;
+    // Check if already synced to this CRM
+    if (row[colMap['CompanyHub Synced'] - 1] === 'Yes') continue;
 
     // Only sync actionable leads
     const verdict = row[colMap['Verdict'] - 1];
-    if (verdict === 'PASS') continue;
+    if (verdict === 'PASS' || CONFIG.INCOMPLETE_VERDICTS[verdict]) continue;
 
     try {
       const dealData = buildCompanyHubDealPayload(row, headers, colMap);
       const result = sendToCompanyHub(apiUrl, apiKey, dealData);
 
       if (result.success) {
-        masterSheet.getRange(i + 1, colMap['CRM Synced']).setValue('Yes');
-        if (colMap['CRM Record ID']) {
-          masterSheet.getRange(i + 1, colMap['CRM Record ID']).setValue(result.recordId || '');
-        }
+        recordCRMSync_(masterSheet, i + 1, colMap, 'CompanyHub', result.recordId);
         syncedCount++;
         logSync('CompanyHub', 'CREATE', dealId, 'SUCCESS', result.recordId);
       } else {
@@ -356,7 +360,10 @@ function buildCompanyHubDealPayload(row, headers, colMap) {
       dealScore: row[colMap['Deal Score'] - 1],
       riskScore: row[colMap['Risk Score'] - 1],
       bestStrategy: row[colMap['Best Strategy'] - 1],
-      offerPrice: row[colMap['Offer Price Target'] - 1]
+      offerPrice: row[colMap['Offer Price Target'] - 1],
+      sellerName: row[colMap['Seller Name'] - 1],
+      sellerPhone: String(row[colMap['Seller Phone'] - 1] || ''),
+      sellerEmail: row[colMap['Seller Email'] - 1]
     },
     customFields: {
       quantumDealId: row[colMap['Deal ID'] - 1],
@@ -476,6 +483,7 @@ function doPost(e) {
       state: payload.state || '',
       zip: payload.zip || payload.postal_code || '',
       askingPrice: payload.asking_price || payload.price || '',
+      arv: payload.arv || payload.after_repair_value || '',
       motivation: payload.motivation || payload.reason_for_selling || '',
       notes: payload.notes || payload.comments || '',
       timestamp: new Date() // P5 FIX: Stamp Lead Arrival Timestamp
@@ -523,6 +531,7 @@ function addWebAdLead(leadData) {
   const webLeadsSheet = ss.getSheetByName(CONFIG.SHEETS.WEB_AD_LEADS);
 
   if (!webLeadsSheet) return null;
+  ensureColumns_(webLeadsSheet, CONFIG.COLUMNS.WEB_AD_LEADS);
 
   const leadId = 'WL' + Date.now().toString(36).toUpperCase();
   leadData.leadId = leadId;
@@ -546,6 +555,11 @@ function addWebAdLead(leadData) {
     leadData.notes || '',
     'No' // Processed
   ];
+
+  // ARV was added later, so its position depends on the sheet
+  const headers = webLeadsSheet.getRange(1, 1, 1, webLeadsSheet.getLastColumn()).getValues()[0];
+  while (newRow.length < headers.length) newRow.push('');
+  newRow[headers.indexOf('ARV')] = leadData.arv || '';
 
   webLeadsSheet.appendRow(newRow);
   logEvent('CRM', `Web lead added: ${leadId} via ${leadData.source}`);
@@ -677,11 +691,66 @@ function getCRMSyncStats() {
 // ============================================================
 
 /**
- * Extracts first name from address
+ * Adds the per-CRM sync columns if missing, and fills them in for leads synced
+ * before each CRM was tracked separately. The Sync Log says which CRM got the
+ * lead; if it has no record, assume every CRM did rather than send duplicates.
+ * @private
  */
-function extractFirstName(address) {
-  // In production, this would use skip tracing or property data
-  return 'Property';
+function prepareCRMColumns_(ss, masterSheet) {
+  ensureColumns_(masterSheet, CONFIG.COLUMNS.MASTER_DB);
+
+  const data = masterSheet.getDataRange().getValues();
+  const col = name => data[0].indexOf(name);
+  const legacyRows = [];
+  for (let i = 1; i < data.length; i++) {
+    if (data[i][col('CRM Synced')] === 'Yes' &&
+      !data[i][col('SMS-iT Synced')] && !data[i][col('CompanyHub Synced')]) {
+      legacyRows.push(i);
+    }
+  }
+  if (legacyRows.length === 0) return;
+
+  const syncLog = ss.getSheetByName(CONFIG.SHEETS.SYNC_LOG);
+  const syncedTo = {};
+  if (syncLog && syncLog.getLastRow() > 1) {
+    // Columns: Timestamp, CRM System, Action, Record ID (the Deal ID), Status, Details
+    syncLog.getDataRange().getValues().slice(1).forEach(row => {
+      if (row[2] === 'CREATE' && row[4] === 'SUCCESS') {
+        (syncedTo[row[3]] = syncedTo[row[3]] || []).push(row[1]);
+      }
+    });
+  }
+
+  legacyRows.forEach(i => {
+    const services = syncedTo[data[i][col('Deal ID')]] || ['SMS-iT', 'CompanyHub'];
+    services.forEach(service => {
+      if (col(service + ' Synced') < 0) return;
+      masterSheet.getRange(i + 1, col(service + ' Synced') + 1).setValue('Yes');
+      if (services.length === 1) {
+        masterSheet.getRange(i + 1, col(service + ' Record ID') + 1).setValue(data[i][col('CRM Record ID')]);
+      }
+    });
+  });
+}
+
+/**
+ * Records that one CRM accepted a lead. 'CRM Synced' turns to Yes once every
+ * enabled CRM has it.
+ * @private
+ */
+function recordCRMSync_(masterSheet, rowNum, colMap, service, recordId) {
+  masterSheet.getRange(rowNum, colMap[service + ' Synced']).setValue('Yes');
+  masterSheet.getRange(rowNum, colMap[service + ' Record ID']).setValue(recordId || '');
+  if (colMap['CRM Record ID']) {
+    masterSheet.getRange(rowNum, colMap['CRM Record ID']).setValue(recordId || '');
+  }
+
+  const enabled = [];
+  if (getSetting('crm_smsit_enabled', 'false') === 'true') enabled.push('SMS-iT');
+  if (getSetting('crm_companyhub_enabled', 'false') === 'true') enabled.push('CompanyHub');
+  const allSynced = enabled.every(name =>
+    masterSheet.getRange(rowNum, colMap[name + ' Synced']).getValue() === 'Yes');
+  masterSheet.getRange(rowNum, colMap['CRM Synced']).setValue(allSynced ? 'Yes' : 'No');
 }
 
 /**

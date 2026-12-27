@@ -154,6 +154,12 @@ const CONFIG = {
     PASS: { minScore: 0, color: '#F44336', action: 'SKIP' }
   },
 
+  // Labels for deals that cannot be judged yet because key data is missing
+  INCOMPLETE_VERDICTS: {
+    'NEEDS ARV': { color: '#607D8B', action: 'RESEARCH' },
+    'NEEDS PRICE': { color: '#607D8B', action: 'FOLLOW UP' }
+  },
+
   // CRM Integration Settings
   CRM: {
     SMSIT: {
@@ -224,14 +230,24 @@ const CONFIG = {
       'Seller Message', 'Follow-Up Tag', 'Deniability Angle',
       // Workflow / CRM
       'Status Stage', 'Assigned To', 'CRM Synced', 'CRM Record ID', 'Last Contacted At',
-      'SLA Tier', 'SLA Status'
+      'SLA Tier', 'SLA Status',
+      // Seller contact (new columns go at the end so existing sheets can be upgraded)
+      'Seller Name', 'Seller Phone', 'Seller Email',
+      // Per-CRM sync state ('CRM Synced' means synced to every enabled CRM)
+      'SMS-iT Synced', 'SMS-iT Record ID', 'CompanyHub Synced', 'CompanyHub Record ID'
     ],
 
     STAGING: [
       'Source Platform', 'Listing URL', 'Address Raw', 'City', 'State', 'ZIP',
       'Price Raw', 'Beds Raw', 'Baths Raw', 'Sqft Raw', 'Lot Raw', 'Year Built Raw',
       'Description Raw', 'Agent/Seller Name', 'Phone/Email', 'Scrape Timestamp',
-      'Scrape Job Link', 'Source Sheet Name', 'Processed'
+      'Scrape Job Link', 'Source Sheet Name', 'Processed', 'ARV Raw'
+    ],
+
+    WEB_AD_LEADS: [
+      'Lead ID', 'Source', 'Campaign', 'Ad Set', 'Timestamp', 'Name', 'Email', 'Phone',
+      'Property Address', 'Property City', 'Property State', 'Property ZIP',
+      'Asking Price', 'Motivation', 'Timeline', 'Notes', 'Processed', 'ARV'
     ],
 
     STR_ENGINE: [
@@ -366,13 +382,106 @@ function getSetting(settingName, defaultValue = null) {
     const data = settingsSheet.getDataRange().getValues();
     for (let i = 1; i < data.length; i++) {
       if (data[i][0] === settingName) {
-        return data[i][1] || defaultValue;
+        const value = data[i][1];
+        if (value === '' || value === null || value === undefined) return defaultValue;
+        // Sheets stores the text "true"/"false" as real booleans; callers compare strings
+        if (typeof value === 'boolean') return value ? 'true' : 'false';
+        return value;
       }
     }
     return defaultValue;
   } catch (error) {
     return defaultValue;
   }
+}
+
+// Cached for the current execution; cleared whenever a setting is written
+var engineSettingsCache_ = null;
+
+/**
+ * Strategy assumptions with the user's Settings sheet values applied over the
+ * CONFIG.STRATEGIES defaults. Same shape as CONFIG.STRATEGIES.
+ */
+function getStrategyConfig_() {
+  return getEngineSettings_().strategies;
+}
+
+/**
+ * Reads the Settings sheet once and resolves every numeric engine setting
+ * @private
+ */
+function getEngineSettings_() {
+  if (engineSettingsCache_) return engineSettingsCache_;
+
+  const values = {};
+  try {
+    const sheet = SpreadsheetApp.getActiveSpreadsheet().getSheetByName(CONFIG.SHEETS.SETTINGS);
+    if (sheet) sheet.getDataRange().getValues().slice(1).forEach(row => { values[row[0]] = row[1]; });
+  } catch (error) {
+    Logger.log('Settings unavailable, using defaults: ' + error.message);
+  }
+
+  const rate = (key, fallback) => parseSettingNumber_(values[key], fallback, true);
+  const number = (key, fallback) => parseSettingNumber_(values[key], fallback, false);
+  // For values the engines divide by
+  const positive = (key, fallback) => number(key, fallback) || fallback;
+
+  const s = JSON.parse(JSON.stringify(CONFIG.STRATEGIES));
+
+  s.FLIP.holdingCostMonthly = rate('flip_holding_cost_monthly', s.FLIP.holdingCostMonthly);
+  s.FLIP.agentFees = rate('flip_agent_fees', s.FLIP.agentFees);
+  s.FLIP.closingCosts = rate('flip_closing_costs', s.FLIP.closingCosts);
+  s.FLIP.minProfitMargin = rate('flip_min_profit_margin', s.FLIP.minProfitMargin);
+  s.FLIP.targetProfitMargin = rate('flip_target_profit_margin', s.FLIP.targetProfitMargin);
+
+  s.STR.occupancyDefault = rate('str_default_occupancy', s.STR.occupancyDefault);
+  s.STR.managementFee = rate('str_management_fee', s.STR.managementFee);
+  s.STR.cleaningPerTurn = number('str_cleaning_per_turn', s.STR.cleaningPerTurn);
+  s.STR.furnishingCost = number('str_furnishing_cost', s.STR.furnishingCost);
+  s.STR.platformFee = rate('str_platform_fee', s.STR.platformFee);
+
+  s.MTR.avgStayLength = positive('mtr_avg_stay_length', s.MTR.avgStayLength);
+  s.MTR.vacancyBetweenStays = number('mtr_vacancy_between_stays', s.MTR.vacancyBetweenStays);
+  s.MTR.utilitiesBundleMonthly = number('mtr_utilities_bundle', s.MTR.utilitiesBundleMonthly);
+  s.MTR.managementFee = rate('mtr_management_fee', s.MTR.managementFee);
+
+  s.LTR.vacancyRate = rate('ltr_vacancy_rate', s.LTR.vacancyRate);
+  s.LTR.maintenanceReserve = rate('ltr_maintenance_reserve', s.LTR.maintenanceReserve);
+  s.LTR.capExReserve = rate('ltr_capex_reserve', s.LTR.capExReserve);
+  s.LTR.propertyManagement = rate('ltr_property_management', s.LTR.propertyManagement);
+  s.LTR.targetDSCR = positive('ltr_target_dscr', s.LTR.targetDSCR);
+
+  s.CREATIVE.sub2.discountFromAsking = rate('creative_sub2_discount', s.CREATIVE.sub2.discountFromAsking);
+  s.CREATIVE.wrap.spreadMin = rate('creative_wrap_spread_min', s.CREATIVE.wrap.spreadMin);
+  s.CREATIVE.wrap.spreadMax = rate('creative_wrap_spread_max', s.CREATIVE.wrap.spreadMax);
+  s.CREATIVE.sellerCarry.interestRate =
+    rate('creative_seller_carry_rate', s.CREATIVE.sellerCarry.interestRate) || CONFIG.STRATEGIES.CREATIVE.sellerCarry.interestRate;
+  s.CREATIVE.leaseOption.optionFee = rate('creative_lease_option_fee', s.CREATIVE.leaseOption.optionFee);
+
+  engineSettingsCache_ = {
+    strategies: s,
+    slaMinutes: {
+      tier1: positive('stl_tier1_minutes', CONFIG.SPEED_TO_LEAD.TIER_1.maxMinutes),
+      tier2: positive('stl_tier2_minutes', CONFIG.SPEED_TO_LEAD.TIER_2.maxMinutes),
+      tier3: positive('stl_tier3_minutes', CONFIG.SPEED_TO_LEAD.TIER_3.maxMinutes)
+    }
+  };
+  return engineSettingsCache_;
+}
+
+/**
+ * Parses a numeric setting. Blank, negative or unreadable values use the default.
+ * Rates accept 0.06, "6%" or 6 (anything from 1 up is read as a percentage).
+ * @private
+ */
+function parseSettingNumber_(raw, fallback, isRate) {
+  if (raw === '' || raw === null || raw === undefined) return fallback;
+  const text = String(raw).replace(/[$,\s]/g, '');
+  const isPercent = text.endsWith('%');
+  const value = Number(isPercent ? text.slice(0, -1) : text);
+  if (!isFinite(value) || value < 0 || text === '' || text === '%') return fallback;
+  if (isPercent || (isRate && value >= 1)) return value / 100;
+  return value;
 }
 
 /**
@@ -385,6 +494,8 @@ function setSetting(settingName, value) {
   const settingsSheet = ss.getSheetByName(CONFIG.SHEETS.SETTINGS);
 
   if (!settingsSheet) return;
+
+  engineSettingsCache_ = null;
 
   const data = settingsSheet.getDataRange().getValues();
   for (let i = 1; i < data.length; i++) {
@@ -444,9 +555,10 @@ function getSOMTier(somScore) {
  * @returns {Object} SLA tier object
  */
 function getSLATier(minutes) {
-  if (minutes <= CONFIG.SPEED_TO_LEAD.TIER_1.maxMinutes) return CONFIG.SPEED_TO_LEAD.TIER_1;
-  if (minutes <= CONFIG.SPEED_TO_LEAD.TIER_2.maxMinutes) return CONFIG.SPEED_TO_LEAD.TIER_2;
-  if (minutes <= CONFIG.SPEED_TO_LEAD.TIER_3.maxMinutes) return CONFIG.SPEED_TO_LEAD.TIER_3;
+  const limits = getEngineSettings_().slaMinutes;
+  if (minutes <= limits.tier1) return CONFIG.SPEED_TO_LEAD.TIER_1;
+  if (minutes <= limits.tier2) return CONFIG.SPEED_TO_LEAD.TIER_2;
+  if (minutes <= limits.tier3) return CONFIG.SPEED_TO_LEAD.TIER_3;
   return CONFIG.SPEED_TO_LEAD.BREACH;
 }
 

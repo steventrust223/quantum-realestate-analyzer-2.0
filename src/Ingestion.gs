@@ -53,6 +53,9 @@ function importFromStagingSheet(ss, stagingSheetName, sourceName) {
     throw new Error('Master Database sheet not found');
   }
 
+  ensureColumns_(stagingSheet, CONFIG.COLUMNS.STAGING);
+  ensureColumns_(masterSheet, CONFIG.COLUMNS.MASTER_DB);
+
   // Get staging data
   const stagingData = stagingSheet.getDataRange().getValues();
   const stagingHeaders = stagingData[0];
@@ -88,6 +91,7 @@ function importFromStagingSheet(ss, stagingSheetName, sourceName) {
 
     // Insert all rows
     const masterRows = rowsToImport.map(r => r.masterRow);
+    ensureGridSize_(masterSheet, masterLastRow + masterRows.length, masterRows[0].length);
     masterSheet.getRange(masterLastRow + 1, 1, masterRows.length, masterRows[0].length)
       .setValues(masterRows);
 
@@ -114,6 +118,7 @@ function importFromStagingSheet(ss, stagingSheetName, sourceName) {
  */
 function mapStagingToMaster(stagingRow, stagingHeaders, masterHeaders, sourceName) {
   const masterRow = new Array(masterHeaders.length).fill('');
+  const contact = parseContact_(getValueByHeader(stagingRow, stagingHeaders, 'Phone/Email'));
 
   // Create mapping
   const mapping = {
@@ -132,6 +137,10 @@ function mapStagingToMaster(stagingRow, stagingHeaders, masterHeaders, sourceNam
     'Sqft': normalizeNumber(getValueByHeader(stagingRow, stagingHeaders, 'Sqft Raw')),
     'Lot Size': normalizeLotSize(getValueByHeader(stagingRow, stagingHeaders, 'Lot Raw')),
     'Year Built': normalizeNumber(getValueByHeader(stagingRow, stagingHeaders, 'Year Built Raw')),
+    'ARV': normalizePrice(getValueByHeader(stagingRow, stagingHeaders, 'ARV Raw')) || '',
+    'Seller Name': getValueByHeader(stagingRow, stagingHeaders, 'Agent/Seller Name'),
+    'Seller Phone': contact.phone,
+    'Seller Email': contact.email,
     'Status Stage': 'New Lead',
     'CRM Synced': 'No'
   };
@@ -145,6 +154,18 @@ function mapStagingToMaster(stagingRow, stagingHeaders, masterHeaders, sourceNam
   });
 
   return masterRow;
+}
+
+/**
+ * Splits a combined "Phone/Email" value into its parts
+ * @private
+ */
+function parseContact_(value) {
+  const text = String(value || '');
+  const emailMatch = text.match(/[^\s,;|<>\/]+@[^\s,;|<>\/]+\.[^\s,;|<>\/]+/);
+  const email = emailMatch ? emailMatch[0] : '';
+  const phoneMatch = text.replace(email, ' ').match(/\+?\(?\d[\d\s().-]{5,}\d/);
+  return { phone: phoneMatch ? phoneMatch[0].trim() : '', email: email };
 }
 
 /**
@@ -198,6 +219,9 @@ function importWebAdLeads() {
     throw new Error('Master Database sheet not found');
   }
 
+  ensureColumns_(webLeadsSheet, CONFIG.COLUMNS.WEB_AD_LEADS);
+  ensureColumns_(masterSheet, CONFIG.COLUMNS.MASTER_DB);
+
   const webData = webLeadsSheet.getDataRange().getValues();
   const webHeaders = webData[0];
   const masterHeaders = masterSheet.getRange(1, 1, 1, masterSheet.getLastColumn()).getValues()[0];
@@ -212,6 +236,9 @@ function importWebAdLeads() {
     // Skip if processed
     if (processedCol >= 0 && row[processedCol] === 'Yes') continue;
 
+    // Skip rows with nothing to work from
+    if (!['Property Address', 'Name', 'Phone', 'Email'].some(h => getValueByHeader(row, webHeaders, h))) continue;
+
     // Map web lead to master format
     const masterRow = mapWebLeadToMaster(row, webHeaders, masterHeaders);
     rowsToImport.push({ webRow: i + 1, masterRow: masterRow });
@@ -220,6 +247,7 @@ function importWebAdLeads() {
   if (rowsToImport.length > 0) {
     const masterLastRow = masterSheet.getLastRow();
     const masterRows = rowsToImport.map(r => r.masterRow);
+    ensureGridSize_(masterSheet, masterLastRow + masterRows.length, masterRows[0].length);
     masterSheet.getRange(masterLastRow + 1, 1, masterRows.length, masterRows[0].length)
       .setValues(masterRows);
 
@@ -256,6 +284,10 @@ function mapWebLeadToMaster(webRow, webHeaders, masterHeaders) {
     'Lead Arrival Timestamp': new Date(getValueByHeader(webRow, webHeaders, 'Timestamp') || new Date()),
     'Asking Price': normalizePrice(getValueByHeader(webRow, webHeaders, 'Asking Price')),
     'Motivation Signals': getValueByHeader(webRow, webHeaders, 'Motivation'),
+    'ARV': normalizePrice(getValueByHeader(webRow, webHeaders, 'ARV')) || '',
+    'Seller Name': getValueByHeader(webRow, webHeaders, 'Name'),
+    'Seller Phone': getValueByHeader(webRow, webHeaders, 'Phone'),
+    'Seller Email': getValueByHeader(webRow, webHeaders, 'Email'),
     'Status Stage': 'New Lead',
     'CRM Synced': 'No'
   };

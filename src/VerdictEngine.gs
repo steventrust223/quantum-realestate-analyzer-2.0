@@ -180,7 +180,9 @@ function computeDealScore(deal) {
  */
 function computeProfitScore(deal) {
   const askingPrice = parseFloat(deal['Asking Price']) || 0;
-  const arv = parseFloat(deal['ARV']) || askingPrice;
+  const arv = parseFloat(deal['ARV']) || 0;
+  if (!arv || !askingPrice) return 0; // Profit is unknown, not bad
+
   const rehabLow = parseFloat(deal['Est Rehab Low']) || 0;
   const rehabHigh = parseFloat(deal['Est Rehab High']) || 0;
   const rehabMid = (rehabLow + rehabHigh) / 2 || 20000;
@@ -383,6 +385,18 @@ function computeRiskScore(deal) {
 function assignVerdict(dealScore, riskScore, deal) {
   // Risk-adjusted score
   const adjustedScore = dealScore - (riskScore * 0.3);
+
+  // Without both an ARV and a price there is no basis for a verdict
+  const missingLabel = !(parseFloat(deal['ARV']) > 0) ? 'NEEDS ARV' :
+    !(parseFloat(deal['Asking Price']) > 0) ? 'NEEDS PRICE' : null;
+  if (missingLabel) {
+    return {
+      label: missingLabel,
+      ...CONFIG.INCOMPLETE_VERDICTS[missingLabel],
+      adjustedScore: adjustedScore,
+      overrideReason: 'Missing data'
+    };
+  }
 
   // Get base verdict
   let verdict = getVerdict(adjustedScore);

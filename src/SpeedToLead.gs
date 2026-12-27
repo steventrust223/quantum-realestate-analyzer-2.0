@@ -148,9 +148,9 @@ function processSTLEscalations(escalations) {
 
   // Sort by priority (HOT/SOLID verdicts first, then by time waiting)
   escalations.sort((a, b) => {
-    const priorityOrder = { 'HOT': 0, 'SOLID': 1, 'HOLD': 2, 'PASS': 3, 'TBD': 4 };
-    const aPriority = priorityOrder[a.verdict] ?? 4;
-    const bPriority = priorityOrder[b.verdict] ?? 4;
+    const priorityOrder = { 'HOT': 0, 'SOLID': 1, 'NEEDS ARV': 2, 'NEEDS PRICE': 2, 'HOLD': 3, 'PASS': 4, 'TBD': 5 };
+    const aPriority = priorityOrder[a.verdict] ?? 5;
+    const bPriority = priorityOrder[b.verdict] ?? 5;
 
     if (aPriority !== bPriority) return aPriority - bPriority;
     return b.minutesWaiting - a.minutesWaiting;

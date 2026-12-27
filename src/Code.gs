@@ -233,6 +233,7 @@ function runFullPipeline() {
 function runIngestAndClean() {
   logEvent('INGEST', 'Starting ingest and clean');
   importFromStaging();
+  importWebAdLeads();
   normalizeAllData();
   stampLeadArrival();
   logEvent('INGEST', 'Ingest and clean completed');
@@ -292,6 +293,7 @@ function nightlyRefresh() {
   try {
     // Import any new staging data
     importFromStaging();
+    importWebAdLeads();
 
     // Run analysis on new leads
     runAnalyzeAndScore();
@@ -429,7 +431,7 @@ function resetToDefaults() {
 
   if (response === ui.Button.YES) {
     // Reset settings sheet
-    initializeSettingsSheet();
+    initializeSettingsSheet(true);
     SpreadsheetApp.getActiveSpreadsheet().toast('Settings reset to defaults', 'Success', 5);
   }
 }

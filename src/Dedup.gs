@@ -63,7 +63,8 @@ function findDuplicateGroups(data, headers, colMap) {
     const urlKey = url ? `url:${url}` : null;
 
     // Group by primary key
-    if (primaryKey && primaryKey !== '|') {
+    // (leads without an address share only a ZIP, so they are not duplicates)
+    if (address) {
       if (!groups[primaryKey]) {
         groups[primaryKey] = [];
       }
@@ -212,7 +213,7 @@ function mergeRowData(sheet, data, keepIndex, mergeIndex, colMap) {
   const mergeableFields = [
     'ARV', 'Beds', 'Baths', 'Sqft', 'Year Built', 'Lot Size',
     'DOM', 'Seller Type', 'Motivation Signals', 'Property Type',
-    'Zestimate', 'County'
+    'Zestimate', 'County', 'Seller Name', 'Seller Phone', 'Seller Email'
   ];
 
   mergeableFields.forEach(field => {

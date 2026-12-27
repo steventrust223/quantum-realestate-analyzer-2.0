@@ -60,11 +60,7 @@ function createStagingSheets(ss) {
   createSheetWithHeaders(ss, CONFIG.SHEETS.STAGING_PROPSTREAM, CONFIG.COLUMNS.STAGING);
   createSheetWithHeaders(ss, CONFIG.SHEETS.STAGING_MLS, CONFIG.COLUMNS.STAGING);
 
-  createSheetWithHeaders(ss, CONFIG.SHEETS.WEB_AD_LEADS, [
-    'Lead ID', 'Source', 'Campaign', 'Ad Set', 'Timestamp', 'Name', 'Email', 'Phone',
-    'Property Address', 'Property City', 'Property State', 'Property ZIP',
-    'Asking Price', 'Motivation', 'Timeline', 'Notes', 'Processed'
-  ]);
+  createSheetWithHeaders(ss, CONFIG.SHEETS.WEB_AD_LEADS, CONFIG.COLUMNS.WEB_AD_LEADS);
 }
 
 /**
@@ -145,10 +141,43 @@ function createSheetWithHeaders(ss, sheetName, headers) {
 
   // Set headers if row 1 is empty
   if (sheet.getRange('A1').getValue() === '') {
+    ensureGridSize_(sheet, 1, headers.length);
     sheet.getRange(1, 1, 1, headers.length).setValues([headers]);
   }
 
   return sheet;
+}
+
+/**
+ * Grows a sheet so a range of the given size fits on it
+ * @private
+ */
+function ensureGridSize_(sheet, rows, cols) {
+  const maxRows = sheet.getMaxRows();
+  const maxCols = sheet.getMaxColumns();
+  if (rows > maxRows) sheet.insertRowsAfter(maxRows, rows - maxRows);
+  if (cols > maxCols) sheet.insertColumnsAfter(maxCols, cols - maxCols);
+}
+
+/**
+ * Adds any missing columns to the end of a sheet created by an earlier version.
+ * Existing columns and data are left where they are.
+ * @private
+ */
+function ensureColumns_(sheet, columns) {
+  if (!sheet || sheet.getLastColumn() === 0) return;
+
+  const lastCol = sheet.getLastColumn();
+  const existing = sheet.getRange(1, 1, 1, lastCol).getValues()[0];
+  const missing = columns.filter(c => !existing.includes(c));
+  if (missing.length === 0) return;
+
+  ensureGridSize_(sheet, 1, lastCol + missing.length);
+  sheet.getRange(1, lastCol + 1, 1, missing.length).setValues([missing])
+    .setBackground(CONFIG.THEME.headerBg)
+    .setFontColor(CONFIG.THEME.headerText)
+    .setFontWeight('bold');
+  logEvent('SHEET', `Added columns to ${sheet.getName()}: ${missing.join(', ')}`);
 }
 
 // ============================================================
@@ -429,6 +458,17 @@ function applyVerdictConditionalFormatting(ss) {
     .setRanges([verdictRange])
     .build());
 
+  // NEEDS ARV / NEEDS PRICE = Grey
+  Object.entries(CONFIG.INCOMPLETE_VERDICTS).forEach(([label, style]) => {
+    rules.push(SpreadsheetApp.newConditionalFormatRule()
+      .whenTextEqualTo(label)
+      .setBackground(style.color)
+      .setFontColor('#ffffff')
+      .setBold(true)
+      .setRanges([verdictRange])
+      .build());
+  });
+
   sheet.setConditionalFormatRules(rules);
 }
 
@@ -560,7 +600,7 @@ function applyVerdictValidations(ss) {
   if (verdictCol > 0) {
     const range = sheet.getRange(2, verdictCol, 500, 1);
     const rule = SpreadsheetApp.newDataValidation()
-      .requireValueInList(['HOT', 'SOLID', 'HOLD', 'PASS'], true)
+      .requireValueInList(['HOT', 'SOLID', 'HOLD', 'PASS', ...Object.keys(CONFIG.INCOMPLETE_VERDICTS)], true)
       .setAllowInvalid(false)
       .build();
     range.setDataValidation(rule);
@@ -677,13 +717,15 @@ function applyBuyerDBValidations(ss) {
 /**
  * Initialize Settings sheet with default values
  */
-function initializeSettingsSheet() {
+function initializeSettingsSheet(reset = false) {
   const ss = SpreadsheetApp.getActiveSpreadsheet();
   const sheet = ss.getSheetByName(CONFIG.SHEETS.SETTINGS);
   if (!sheet) return;
 
-  // Clear existing data (keep headers)
-  if (sheet.getLastRow() > 1) {
+  engineSettingsCache_ = null;
+
+  // Clear existing data (keep headers) only on an explicit reset
+  if (reset && sheet.getLastRow() > 1) {
     sheet.getRange(2, 1, sheet.getLastRow() - 1, 5).clearContent();
   }
 
@@ -759,7 +801,12 @@ function initializeSettingsSheet() {
     ['auto_crm_sync', 'false', 'boolean', 'Enable automatic CRM sync', new Date()]
   ];
 
-  sheet.getRange(2, 1, defaults.length, 5).setValues(defaults);
+  // Keep whatever the user already saved (including API keys); add only what is missing
+  const saved = sheet.getDataRange().getValues().slice(1).map(row => row[0]);
+  const missing = defaults.filter(row => !saved.includes(row[0]));
+  if (missing.length > 0) {
+    sheet.getRange(sheet.getLastRow() + 1, 1, missing.length, 5).setValues(missing);
+  }
 
   // Format Settings sheet
   formatOperationalSheet(ss, CONFIG.SHEETS.SETTINGS);

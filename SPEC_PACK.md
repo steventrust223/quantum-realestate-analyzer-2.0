@@ -29,7 +29,7 @@ The workbook contains **27 sheets** organized into six groups.
 
 | Sheet Name | Purpose |
 |---|---|
-| **Master Database** | Central repository of all normalized deals (60+ columns covering full lifecycle) |
+| **Master Database** | Central repository of all normalized deals (76 columns covering full lifecycle) |
 | **Enhanced Deal Analyzer** | Deep-dive analysis workspace that mirrors Master DB analysis columns per deal |
 | **Lead Scoring & Risk** | Breakout sheet showing individual scoring components per deal |
 
@@ -81,7 +81,7 @@ Column annotations:
 
 ---
 
-### C1. Master Database (60 columns)
+### C1. Master Database (76 columns)
 
 **Identity & Source**
 
@@ -168,7 +168,7 @@ Column annotations:
 | 44 | MAO MTR | currency | C (StrategyEngines) |
 | 45 | MAO LTR | currency | C (StrategyEngines) |
 | 46 | MAO Creative | currency | C (StrategyEngines) |
-| 47 | MAO Final | currency (best of all MAOs) | C (StrategyEngines) |
+| 47 | MAO Final | currency (MAO of the Best Strategy) | C (StrategyEngines) |
 
 **Strategy Outputs**
 
@@ -193,7 +193,7 @@ Column annotations:
 |---|---|---|---|
 | 55 | Deal Score | number (0-100) | C (VerdictEngine) |
 | 56 | Risk Score | number (0-100) | C (VerdictEngine) |
-| 57 | Verdict | enum: HOT (>=80), SOLID (>=60), HOLD (>=40), PASS (<40) | C (VerdictEngine) |
+| 57 | Verdict | enum: HOT (>=80), SOLID (>=60), HOLD (>=40), PASS (<40), NEEDS ARV, NEEDS PRICE (data missing) | C (VerdictEngine) |
 | 58 | Next Action | enum: CALL NOW, MAKE OFFER, WATCH, SKIP, RESEARCH, FOLLOW UP | C (VerdictEngine) |
 | 59 | Priority Rank | integer (1 = best) | C (VerdictEngine) |
 
@@ -211,11 +211,23 @@ Column annotations:
 |---|---|---|---|
 | 63 | Status Stage | enum: New Lead, Contacted, Analyzing, Offer Sent, Negotiating, Under Contract, Due Diligence, Closed, Dead, On Hold | M |
 | 64 | Assigned To | string | M |
-| 65 | CRM Synced | enum: Yes, No | S |
+| 65 | CRM Synced | enum: Yes (sent to every enabled CRM), No | S |
 | 66 | CRM Record ID | string | S |
 | 67 | Last Contacted At | datetime | M/S |
 | 68 | SLA Tier | enum: TIER_1, TIER_2, TIER_3, BREACH | C (SpeedToLead) |
 | 69 | SLA Status | enum: OPTIMAL, ACCEPTABLE, SLOW, BREACH | C (SpeedToLead) |
+
+**Seller Contact & Per-CRM Sync**
+
+| # | Column Header | Type | M/C/S |
+|---|---|---|---|
+| 70 | Seller Name | string | M |
+| 71 | Seller Phone | string | M |
+| 72 | Seller Email | string | M |
+| 73 | SMS-iT Synced | enum: Yes, blank | S |
+| 74 | SMS-iT Record ID | string | S |
+| 75 | CompanyHub Synced | enum: Yes, blank | S |
+| 76 | CompanyHub Record ID | string | S |
 
 ---
 
@@ -511,12 +523,12 @@ The **Buyer Matching Engine** (16 columns) also serves as a disposition/outreach
 
 ### Supporting Sheets (brief)
 
-**Staging Sheets** (shared schema for Browse AI, PropStream, MLS — 19 columns):
-`Source Platform`, `Listing URL`, `Address Raw`, `City`, `State`, `ZIP`, `Price Raw`, `Beds Raw`, `Baths Raw`, `Sqft Raw`, `Lot Raw`, `Year Built Raw`, `Description Raw`, `Agent/Seller Name`, `Phone/Email`, `Scrape Timestamp`, `Scrape Job Link`, `Source Sheet Name`, `Processed`
+**Staging Sheets** (shared schema for Browse AI, PropStream, MLS — 20 columns):
+`Source Platform`, `Listing URL`, `Address Raw`, `City`, `State`, `ZIP`, `Price Raw`, `Beds Raw`, `Baths Raw`, `Sqft Raw`, `Lot Raw`, `Year Built Raw`, `Description Raw`, `Agent/Seller Name`, `Phone/Email`, `Scrape Timestamp`, `Scrape Job Link`, `Source Sheet Name`, `Processed`, `ARV Raw`
 
 **Import Hub** (5 columns): `Source`, `Records Count`, `Last Import`, `Status`, `Action`
 
-**Web & Ad Leads** (17 columns): `Lead ID`, `Source`, `Campaign`, `Ad Set`, `Timestamp`, `Name`, `Email`, `Phone`, `Property Address`, `Property City`, `Property State`, `Property ZIP`, `Asking Price`, `Motivation`, `Timeline`, `Notes`, `Processed`
+**Web & Ad Leads** (18 columns): `Lead ID`, `Source`, `Campaign`, `Ad Set`, `Timestamp`, `Name`, `Email`, `Phone`, `Property Address`, `Property City`, `Property State`, `Property ZIP`, `Asking Price`, `Motivation`, `Timeline`, `Notes`, `Processed`, `ARV`
 
 **Lead Scoring & Risk** (14 columns): `Deal ID`, `Address`, `Motivation Score`, `Equity Score`, `Market Score`, `Condition Score`, `Seller Response Score`, `Speed-to-Lead Score`, `SOM Impact`, `Total Lead Score`, `Risk Score`, `Combined Grade`, `Scoring Notes`, `Last Scored`
 
@@ -576,7 +588,7 @@ These are the computed fields that a downstream CRM or external system would con
 | MAO MTR | StrategyEngines | currency | Max Allowable Offer for MTR exit |
 | MAO LTR | StrategyEngines | currency | Max Allowable Offer for LTR exit |
 | MAO Creative | StrategyEngines | currency | Max Allowable Offer for creative exit |
-| MAO Final | StrategyEngines | currency | Best (highest viable) MAO across all strategies |
+| MAO Final | StrategyEngines | currency | MAO of the recommended Best Strategy |
 | Offer Price Target | OfferEngine | currency | Recommended offer amount |
 | Offer Type Recommended | OfferEngine | string | Cash / Sub2 / Wrap / Seller Carry / Lease Option / Hybrid |
 | Offer Terms Summary | OfferEngine | string | Human-readable terms |

@@ -102,7 +102,7 @@ function runFlipEngine() {
  * @returns {Array} Row of flip analysis data
  */
 function analyzeFlipDeal(deal) {
-  const config = CONFIG.STRATEGIES.FLIP;
+  const config = getStrategyConfig_().FLIP;
 
   // Get values
   const arv = parseFloat(deal['ARV']) || 0;
@@ -115,6 +115,15 @@ function analyzeFlipDeal(deal) {
   // Calculate holding costs (assume 4 months)
   const holdingMonths = getHoldingMonths(dom);
   const holdingCost = askingPrice * config.holdingCostMonthly * holdingMonths;
+
+  // Without an ARV there is no resale value to measure profit against
+  if (!arv) {
+    return [
+      deal['Deal ID'] || '', deal['Address'] || '', '', askingPrice,
+      rehabLow, rehabHigh, rehabMid, holdingMonths, holdingCost,
+      '', '', '', '', '', '', '', dom, getVelocityTier(dom).score, '', 0, 'NEEDS ARV'
+    ];
+  }
 
   // Calculate fees
   const agentFees = arv * config.agentFees;
@@ -141,7 +150,7 @@ function analyzeFlipDeal(deal) {
   const flipScore = calculateFlipScore(profitMid, roiMid, velocityScore, exitRisk);
 
   // Determine verdict
-  const flipVerdict = getFlipVerdict(flipScore, profitMid, roiMid);
+  const flipVerdict = getFlipVerdict(flipScore, profitMid, roiMid, profitMid / arv >= config.minProfitMargin);
 
   return [
     deal['Deal ID'] || '',
@@ -259,9 +268,9 @@ function calculateFlipScore(profitMid, roiMid, velocityScore, exitRisk) {
 /**
  * Gets flip verdict
  */
-function getFlipVerdict(flipScore, profitMid, roiMid) {
-  if (flipScore >= 75 && profitMid >= 20000 && roiMid >= 15) return 'STRONG BUY';
-  if (flipScore >= 60 && profitMid >= 15000) return 'BUY';
+function getFlipVerdict(flipScore, profitMid, roiMid, meetsMinMargin) {
+  if (meetsMinMargin && flipScore >= 75 && profitMid >= 20000 && roiMid >= 15) return 'STRONG BUY';
+  if (meetsMinMargin && flipScore >= 60 && profitMid >= 15000) return 'BUY';
   if (flipScore >= 45 && profitMid >= 10000) return 'CONSIDER';
   if (flipScore >= 30) return 'HOLD';
   return 'PASS';
@@ -316,7 +325,7 @@ function runSTREngine() {
  * Analyzes a single deal for STR potential
  */
 function analyzeSTRDeal(deal) {
-  const config = CONFIG.STRATEGIES.STR;
+  const config = getStrategyConfig_().STR;
 
   // Estimate ADR based on beds/baths/location
   const beds = parseFloat(deal['Beds']) || 3;
@@ -537,7 +546,7 @@ function runMTREngine() {
  * Analyzes a single deal for MTR potential
  */
 function analyzeMTRDeal(deal) {
-  const config = CONFIG.STRATEGIES.MTR;
+  const config = getStrategyConfig_().MTR;
 
   // Estimate furnished monthly rent
   const ltrRent = estimateMarketRent(deal);
@@ -693,7 +702,7 @@ function runLTREngine() {
  * Analyzes a single deal for LTR potential
  */
 function analyzeLTRDeal(deal) {
-  const config = CONFIG.STRATEGIES.LTR;
+  const config = getStrategyConfig_().LTR;
 
   // Get market rent
   const marketRent = estimateMarketRent(deal);
@@ -731,14 +740,14 @@ function analyzeLTRDeal(deal) {
   const cashOnCash = totalCash > 0 ? (monthlyNet * 12 / totalCash) * 100 : 0;
 
   // Hold quality score
-  const holdQualityScore = calculateHoldQuality(deal, dscr, cashOnCash);
+  const holdQualityScore = calculateHoldQuality(deal, dscr, cashOnCash, config.targetDSCR);
 
   // Rent growth potential
   const rentGrowthPotential = estimateRentGrowth(deal);
 
   // Calculate LTR score
-  const ltrScore = calculateLTRScore(monthlyNet, dscr, cashOnCash, holdQualityScore);
-  const ltrVerdict = getLTRVerdict(ltrScore, dscr, cashOnCash);
+  const ltrScore = calculateLTRScore(monthlyNet, dscr, cashOnCash, holdQualityScore, config.targetDSCR);
+  const ltrVerdict = getLTRVerdict(ltrScore, dscr, cashOnCash, config.targetDSCR);
 
   return [
     deal['Deal ID'] || '',
@@ -866,12 +875,12 @@ function calculateMortgagePayment(principal, annualRate, years) {
 /**
  * Calculates hold quality score
  */
-function calculateHoldQuality(deal, dscr, cashOnCash) {
+function calculateHoldQuality(deal, dscr, cashOnCash, targetDSCR) {
   let score = 50;
 
   // DSCR contribution
-  if (dscr >= 1.5) score += 25;
-  else if (dscr >= 1.25) score += 15;
+  if (dscr >= targetDSCR + 0.25) score += 25;
+  else if (dscr >= targetDSCR) score += 15;
   else if (dscr >= 1.0) score += 5;
   else score -= 20;
 
@@ -909,7 +918,7 @@ function estimateRentGrowth(deal) {
 /**
  * Calculates LTR score
  */
-function calculateLTRScore(monthlyNet, dscr, cashOnCash, holdQualityScore) {
+function calculateLTRScore(monthlyNet, dscr, cashOnCash, holdQualityScore, targetDSCR) {
   let score = 50;
 
   // Cash flow contribution
@@ -919,8 +928,8 @@ function calculateLTRScore(monthlyNet, dscr, cashOnCash, holdQualityScore) {
   else if (monthlyNet < 0) score -= 25;
 
   // DSCR contribution
-  if (dscr >= 1.5) score += 15;
-  else if (dscr >= 1.25) score += 10;
+  if (dscr >= targetDSCR + 0.25) score += 15;
+  else if (dscr >= targetDSCR) score += 10;
   else if (dscr < 1.0) score -= 15;
 
   // Cash-on-cash contribution
@@ -936,9 +945,9 @@ function calculateLTRScore(monthlyNet, dscr, cashOnCash, holdQualityScore) {
 /**
  * Gets LTR verdict
  */
-function getLTRVerdict(ltrScore, dscr, cashOnCash) {
+function getLTRVerdict(ltrScore, dscr, cashOnCash, targetDSCR) {
   if (dscr < 1.0) return 'AVOID';
-  if (ltrScore >= 75 && dscr >= 1.25) return 'STRONG HOLD';
+  if (ltrScore >= 75 && dscr >= targetDSCR) return 'STRONG HOLD';
   if (ltrScore >= 60 && cashOnCash >= 6) return 'GOOD HOLD';
   if (ltrScore >= 45) return 'VIABLE';
   if (ltrScore >= 30) return 'MARGINAL';
@@ -996,7 +1005,7 @@ function runCreativeEngine() {
  */
 function analyzeCreativeDeal(deal) {
   const askingPrice = parseFloat(deal['Asking Price']) || 0;
-  const arv = parseFloat(deal['ARV']) || askingPrice * 1.2;
+  const arv = parseFloat(deal['ARV']) || 0;
 
   // P6 FIX: Check for actual mortgage data, use assumptions if missing
   const mortgageData = getMortgageDataWithAssumptions_(deal, askingPrice);
@@ -1043,7 +1052,7 @@ function analyzeCreativeDeal(deal) {
     deal['Deal ID'] || '',
     deal['Address'] || '',
     askingPrice,
-    arv,
+    arv || '',
     mortgageData.balance.toFixed(0) + ' ' + mortgageDataFlag,
     mortgageData.payment.toFixed(0),
     (mortgageData.rate * 100).toFixed(2) + '%',
@@ -1144,8 +1153,9 @@ function analyzeWrap(deal, askingPrice, mortgageBalance, existingPayment, existi
   };
 
   // Wrap at higher rate
-  const wrapRate = existingRate + 0.02;
-  result.spread = wrapRate - existingRate;
+  const wrapConfig = getStrategyConfig_().CREATIVE.wrap;
+  result.spread = getWrapSpread_();
+  const wrapRate = existingRate + result.spread;
 
   // Wrap payment (selling to end buyer)
   const wrapPrice = askingPrice * 1.05;
@@ -1155,7 +1165,7 @@ function analyzeWrap(deal, askingPrice, mortgageBalance, existingPayment, existi
   result.downPayment = wrapPrice * 0.05;
 
   // Viability
-  if (result.monthlyCashFlow >= 300 && result.spread >= 0.01) {
+  if (result.monthlyCashFlow >= 300 && result.spread >= wrapConfig.spreadMin) {
     result.viable = true;
     result.notes = `${(result.spread * 100).toFixed(1)}% spread, strong cash flow`;
     result.score = Math.min(100, 50 + result.monthlyCashFlow / 10);
@@ -1172,6 +1182,15 @@ function analyzeWrap(deal, askingPrice, mortgageBalance, existingPayment, existi
 }
 
 /**
+ * Rate spread to use on wraps: the midpoint of the user's min/max range
+ * @private
+ */
+function getWrapSpread_() {
+  const wrap = getStrategyConfig_().CREATIVE.wrap;
+  return (wrap.spreadMin + Math.max(wrap.spreadMin, wrap.spreadMax)) / 2;
+}
+
+/**
  * Analyzes Seller Carry viability
  */
 function analyzeSellerCarry(deal, askingPrice) {
@@ -1183,7 +1202,7 @@ function analyzeSellerCarry(deal, askingPrice) {
     notes: ''
   };
 
-  const config = CONFIG.STRATEGIES.CREATIVE.sellerCarry;
+  const config = getStrategyConfig_().CREATIVE.sellerCarry;
   const loanAmount = askingPrice * 0.90; // 10% down
   const payment = calculateMortgagePayment(loanAmount, config.interestRate, config.termYears);
 
@@ -1224,12 +1243,18 @@ function analyzeLeaseOption(deal, askingPrice, arv) {
     notes: ''
   };
 
-  const config = CONFIG.STRATEGIES.CREATIVE.leaseOption;
+  const config = getStrategyConfig_().CREATIVE.leaseOption;
 
   result.optionFee = askingPrice * config.optionFee;
   result.monthlyRent = estimateMarketRent(deal) * 1.1; // Premium for option
   result.rentCredit = result.monthlyRent * config.rentCredit;
   result.strikePrice = askingPrice * 1.05; // 5% above current
+
+  // Upside depends entirely on resale value
+  if (!arv) {
+    result.notes = 'Needs ARV to judge upside';
+    return result;
+  }
 
   // Potential profit at exercise
   const potentialProfit = arv - result.strikePrice - (result.rentCredit * config.termMonths);
@@ -1416,6 +1441,16 @@ function runMultiExitComparison() {
     // Build comparison summary
     const summary = strategies.map(s => `${s.name}:${s.score}`).join(' | ');
 
+    // Maximum allowable offer per strategy
+    const deal = {};
+    headers.forEach((h, j) => deal[h] = data[i][j]);
+    const maos = computeMAOs_(deal, str.row, mtr.row, ltr.row, creative.row);
+    maos.Final = maos[best.name];
+    Object.entries(maos).forEach(([name, value]) => {
+      const col = colMap['MAO ' + name];
+      if (col) masterSheet.getRange(i + 1, col).setValue(value);
+    });
+
     // Update Master DB
     if (colMap['Best Strategy']) {
       masterSheet.getRange(i + 1, colMap['Best Strategy']).setValue(best.name);
@@ -1431,6 +1466,62 @@ function runMultiExitComparison() {
   }
 
   logEvent('MULTI-EXIT', 'Multi-exit comparison completed');
+}
+
+/**
+ * Computes the maximum allowable offer (MAO) for each strategy.
+ *
+ * Flip: ARV less rehab, costs and target profit (same figure as the cash offer).
+ * STR/MTR/LTR: the price at which income after expenses still covers a
+ *   75% LTV, 7%, 30-year loan at the target DSCR, less rehab and setup.
+ * Creative: asking price less the Sub2 discount, when a creative structure works.
+ * When ARV is known, price plus rehab never exceeds it.
+ *
+ * '' means there is not enough data; 0 means no price works.
+ * @private
+ */
+function computeMAOs_(deal, strRow, mtrRow, ltrRow, creativeRow) {
+  const config = getStrategyConfig_();
+  const maos = { Flip: '', STR: '', MTR: '', LTR: '', Creative: '' };
+  const num = value => parseFloat(value) || 0;
+
+  const askingPrice = num(deal['Asking Price']);
+  const arv = num(deal['ARV']);
+  const rehabMid = (num(deal['Est Rehab Low']) + num(deal['Est Rehab High'])) / 2 || 20000;
+  const finish = value => Math.max(0, Math.round(arv ? Math.min(value, arv - rehabMid) : value));
+
+  if (arv) {
+    maos.Flip = finish(calculateFlipMAO_(arv, askingPrice, rehabMid, deal['Exit Risk Tier'] || 'MOD'));
+  }
+
+  // Taxes and insurance are estimated from the asking price
+  if (!askingPrice) return maos;
+
+  if (ltrRow) {
+    const paymentPerDollar = calculateMortgagePayment(1, 0.07, 30);
+    const priceForIncome = monthlyIncome =>
+      monthlyIncome / config.LTR.targetDSCR / paymentPerDollar / 0.75;
+
+    maos.LTR = finish(priceForIncome(num(ltrRow['NOI Monthly'])) - rehabMid);
+
+    // The STR and MTR engines leave these ownership costs out of their net
+    const ownershipCosts = num(ltrRow['Taxes']) + num(ltrRow['Insurance']) +
+      num(ltrRow['Market Rent']) * (config.LTR.maintenanceReserve + config.LTR.capExReserve);
+
+    if (strRow) {
+      maos.STR = finish(priceForIncome(num(strRow['STR Annual Net']) / 12 - ownershipCosts) -
+        rehabMid - num(strRow['Furnish/Setup Cost']));
+    }
+    if (mtrRow) {
+      maos.MTR = finish(priceForIncome(num(mtrRow['MTR Annual Net']) / 12 - ownershipCosts) - rehabMid);
+    }
+  }
+
+  if (arv && creativeRow && creativeRow['Best Creative Strategy'] && creativeRow['Best Creative Strategy'] !== 'None') {
+    maos.Creative = finish(askingPrice * (1 - config.CREATIVE.sub2.discountFromAsking));
+  }
+
+  return maos;
 }
 
 /**
@@ -1452,7 +1543,8 @@ function loadStrategyResults(ss, sheetName, scoreCol, verdictCol) {
     if (dealId) {
       results[dealId] = {
         score: parseFloat(data[i][scoreColIdx]) || 0,
-        verdict: data[i][verdictColIdx] || 'N/A'
+        verdict: data[i][verdictColIdx] || 'N/A',
+        row: Object.fromEntries(headers.map((h, j) => [h, data[i][j]]))
       };
     }
   }

@@ -149,6 +149,7 @@ function refreshDashboard() {
     ['SOLID Deals', metrics.solidDeals, '', '', ''],
     ['HOLD Deals', metrics.holdDeals, '', '', ''],
     ['PASS Deals', metrics.passDeals, '', '', ''],
+    ['Needs ARV / Price', metrics.incompleteDeals, '', '', ''],
     ['', '', '', '', ''],
     ['Avg Deal Score', metrics.avgDealScore, '', '', ''],
     ['Avg Risk Score', metrics.avgRiskScore, '', '', ''],
@@ -207,6 +208,7 @@ function gatherDashboardMetrics() {
     solidDeals: verdictCounts.SOLID || 0,
     holdDeals: verdictCounts.HOLD || 0,
     passDeals: verdictCounts.PASS || 0,
+    incompleteDeals: (verdictCounts['NEEDS ARV'] || 0) + (verdictCounts['NEEDS PRICE'] || 0),
     avgDealScore: scoreStats.avgDealScore,
     avgRiskScore: scoreStats.avgRiskScore,
     stlOptimal: stlStats.optimal || 0,
@@ -237,7 +239,7 @@ function getVerdictCounts() {
   const verdictCol = headers.indexOf('Verdict');
   const data = masterSheet.getDataRange().getValues();
 
-  const counts = { total: data.length - 1, HOT: 0, SOLID: 0, HOLD: 0, PASS: 0 };
+  const counts = { total: data.length - 1, HOT: 0, SOLID: 0, HOLD: 0, PASS: 0, 'NEEDS ARV': 0, 'NEEDS PRICE': 0 };
 
   for (let i = 1; i < data.length; i++) {
     const verdict = data[i][verdictCol];
